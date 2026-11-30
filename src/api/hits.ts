@@ -10,11 +10,10 @@ const ACTION_MAP: Record<HitStatus, string> = {
   PENDING:        'DEFER',
 };
 
-// Returns the stub hits array, or throws so the caller can keep its initial state.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function fetchHits(): Promise<any[]> {
-  const { data } = await apiFetch<{ data: any[]; total: number }>('/api/v1/hits?pageSize=50');
-  return data;
+  const res = await apiFetch<{ data: any[]; total: number }>('/api/v1/hits?pageSize=50');
+  return Array.isArray(res.data) ? res.data : [];
 }
 
 export async function postHitAction(id: string, newStatus: HitStatus): Promise<void> {

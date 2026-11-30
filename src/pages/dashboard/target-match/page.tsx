@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useOutletContext } from 'react-router-dom';
+import { useOutletContext, useSearchParams } from 'react-router-dom';
 import type { DashboardOutletContext } from '../DashboardLayout';
 import { fetchHits, postHitAction } from '@/api/hits';
 
@@ -189,13 +189,25 @@ function ConfBar({ score, color }: { score: number; color: string }) {
 
 export default function TargetMatchPage() {
   const { isAr } = useOutletContext<DashboardOutletContext>();
+  const [searchParams] = useSearchParams();
 
   const [hits, setHits]           = useState<TravelHit[]>(HITS);
   const [selected, setSelected]   = useState<TravelHit | null>(null);
   const [filter, setFilter]       = useState<FilterTab>('ALL');
   const [banner, setBanner]       = useState<{ id: string; type: 'confirmed' | 'dismissed' } | null>(null);
 
-  useEffect(() => { fetchHits().then(data => setHits(data as TravelHit[])).catch(() => {}); }, []);
+  useEffect(() => {
+    fetchHits().then(data => {
+      const loaded = data as TravelHit[];
+      setHits(loaded);
+      const hitParam = searchParams.get('hit');
+      if (hitParam) {
+        const match = loaded.find(h => h.id === hitParam);
+        if (match) setSelected(match);
+      }
+    }).catch(() => {});
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const filtered = hits.filter(h => filter === 'ALL' || h.status === filter);
 
