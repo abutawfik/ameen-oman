@@ -198,16 +198,19 @@ export default function TargetMatchPage() {
 
   useEffect(() => {
     fetchHits().then(data => {
-      const loaded = data as TravelHit[];
-      setHits(loaded);
-      const hitParam = searchParams.get('hit');
-      if (hitParam) {
-        const match = loaded.find(h => h.id === hitParam);
-        if (match) setSelected(match);
-      }
+      setHits(data as TravelHit[]);
     }).catch(() => {});
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Auto-select when ?hit= param is present (handles both page-load and
+  // in-session navigation from CriticalAlertModal).
+  useEffect(() => {
+    const hitParam = searchParams.get('hit');
+    if (!hitParam) return;
+    const match = hits.find(h => h.id === hitParam);
+    if (match) setSelected(match);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, hits]);
 
   const filtered = hits.filter(h => filter === 'ALL' || h.status === filter);
 
