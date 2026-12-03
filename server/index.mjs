@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { startRasadLink } from './rasad-link.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require   = createRequire(import.meta.url);
@@ -143,7 +144,7 @@ const watchlists = [
 // ── App setup ─────────────────────────────────────────────────────────────────
 
 const app = express();
-app.use(cors({ origin: ['http://localhost:3004', 'http://localhost:3003', 'http://localhost:5173', 'https://alameen.tech'] }));
+app.use(cors({ origin: ['http://localhost:3000', 'http://localhost:3003', 'http://localhost:3004', 'http://localhost:5173', 'https://alameen.tech'] }));
 app.use(express.json());
 
 // Request logger
@@ -541,6 +542,17 @@ app.get('/v1/entity/events/history', (req, res) => {
   res.json({ data:[], total:0, page:Number(page), _note:'No events submitted yet in this session' });
 });
 
+// ── Rasad link (live feed → risk score → decision back to Rasad) ─────────────
+
+const rasadLink = startRasadLink({ watchlistRows });
+
+app.get('/api/v1/rasad/status', (_req, res) => res.json(rasadLink.status()));
+
+app.get('/api/v1/rasad/assessments', (req, res) => {
+  const data = rasadLink.assessments(Math.min(Number(req.query.limit) || 50, 200));
+  res.json({ data, total: data.length });
+});
+
 // ── Health ────────────────────────────────────────────────────────────────────
 
 app.get('/health', (_req, res) => {
@@ -559,5 +571,5 @@ app.listen(PORT, () => {
   console.log(`    Checkpoints:GET  /api/v1/checkpoints`);
   console.log(`    Cases:      GET  /api/v1/cases`);
   console.log(`    Search:     GET  /api/v1/search?q=Ahmed`);
-  console.log(`    CORS open for: http://localhost:3004, https://alameen.tech\n`);
+  console.log(`    Rasad:      GET  /api/v1/rasad/assessments\n    CORS open for: http://localhost:3000, http://localhost:3004, https://alameen.tech\n`);
 });

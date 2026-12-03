@@ -5,6 +5,7 @@
 // Full data access pending formal ROP agreement (Phase 2 gate).
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { apiFetch } from "@/api/client";
 import {
   ScatterChart, Scatter, XAxis, YAxis, ZAxis, ResponsiveContainer,
   CartesianGrid, Tooltip, ReferenceLine,
@@ -287,43 +288,142 @@ const RASAD_FEED_POOL = [
   { travelerName: "Hassan Al-Omari",     nat: "JO", classification: "classified" as const, contributor: "Undeclared beneficial owner on sponsor graph",       contributorAr: "مالك مستفيد غير مُصرَّح به في شبكة الكفلاء", delta: 22 },
 ];
 
+// Live mode: the Al-Ameen server reads Rasad's change feed, scores each hotel and car-rental event and writes
+// the decision back to Rasad (server/rasad-link.mjs). Falls back to the synthetic shadow feed when the link is off.
+
+interface RasadAssessment {
+  id: string; rasadRef: string; eventCode: string; sector: string; orgCode: string; receivedAt: string;
+  people: { name: string; nationality?: string }[];
+  riskScore: number; decision: "flag" | "validate"; rasadStatus: string; writeBack: string;
+  reasons: { code: string; points: number; text: string }[];
+}
+
+const EVENT_LABEL: Record<string, [string, string]> = {
+  HTL_CHECKIN: ["Hotel check-in", "تسجيل دخول فندق"], HTL_BOOKING: ["Hotel booking", "حجز فندق"],
+  HTL_CHECKOUT: ["Hotel check-out", "مغادرة فندق"], CAR_PICKUP: ["Car pick-up", "استلام مركبة"],
+  CAR_BOOKING: ["Car booking", "حجز مركبة"], CAR_DROPOFF: ["Car return", "إرجاع مركبة"],
+};
+
+const scoreColor = (n: number) => (n >= 60 ? "#C94A5E" : n >= 30 ? "#F59E0B" : "#4ADE80");
+
 const RasadLiveFeed = ({ isAr }: { isAr: boolean }) => {
-  const [feed, setFeed] = useState<typeof RASAD_FEED_POOL>([]);
+  const [live, setLive] = useState<RasadAssessment[] | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [shadow, setShadow] = useState<typeof RASAD_FEED_POOL>([]);
   const idx = useRef(0);
 
   useEffect(() => {
-    // Initial burst — 2 records appear immediately
-    setFeed(RASAD_FEED_POOL.slice(0, 2));
-    idx.current = 2;
-
-    const timer = setInterval(() => {
-      if (idx.current >= RASAD_FEED_POOL.length) {
-        idx.current = 0;
+    let stop = false;
+    const load = async () => {
+      try {
+        const [st, list] = await Promise.all([
+          apiFetch<{ enabled: boolean; connected: boolean }>("/api/v1/rasad/status"),
+          apiFetch<{ data: RasadAssessment[] }>("/api/v1/rasad/assessments?limit=12"),
+        ]);
+        if (stop) return;
+        setConnected(st.enabled && st.connected);
+        setLive(st.enabled ? list.data : null);
+      } catch {
+        if (!stop) { setConnected(false); setLive(null); }
       }
+    };
+    load();
+    const timer = setInterval(load, 2000);
+    return () => { stop = true; clearInterval(timer); };
+  }, []);
+
+  // Synthetic shadow feed, only while the live link is unavailable.
+  useEffect(() => {
+    if (live) return;
+    setShadow(RASAD_FEED_POOL.slice(0, 2));
+    idx.current = 2;
+    const timer = setInterval(() => {
       const next = RASAD_FEED_POOL[idx.current % RASAD_FEED_POOL.length];
       idx.current += 1;
-      setFeed((prev) => [next, ...prev].slice(0, 6));
+      setShadow((prev) => [next, ...prev].slice(0, 6));
     }, 6000);
-
     return () => clearInterval(timer);
-  }, []);
+  }, [live]);
+
+  const header = (
+    <div className="flex items-center gap-2 px-4 py-2.5 border-b" style={{ borderColor: "rgba(201,74,94,0.15)" }}>
+      <div className="w-2 h-2 rounded-full animate-pulse" style={{ background: live && connected ? "#4ADE80" : "#C94A5E" }} />
+      <span className="text-white text-xs font-bold font-['JetBrains_Mono']">
+        {live
+          ? (isAr ? "تغذية رصد الحية — تقييم المخاطر" : "Rasad live feed — risk assessment")
+          : (isAr ? "تغذية رصد الحية — وضع الظل" : "Rasad live feed — shadow mode")}
+      </span>
+      <span className="ml-auto px-2 py-0.5 rounded text-[9px] font-bold tracking-widest font-['JetBrains_Mono']"
+        style={live
+          ? { background: "rgba(74,222,128,0.12)", color: "#4ADE80", border: "1px solid rgba(74,222,128,0.4)" }
+          : { background: "rgba(138,31,60,0.2)", color: "#C94A5E", border: "1px solid rgba(201,74,94,0.4)" }}>
+        {live ? (connected ? (isAr ? "متصل برصد" : "LIVE · CONNECTED TO RASAD") : (isAr ? "إعادة الاتصال…" : "RECONNECTING…")) : "CLASSIFIED · SYNTHETIC"}
+      </span>
+    </div>
+  );
+
+  if (live) {
+    return (
+      <div className="rounded-xl border overflow-hidden"
+        style={{ background: "rgba(10,37,64,0.65)", borderColor: "rgba(74,222,128,0.25)" }}>
+        {header}
+        <div className="grid grid-cols-12 gap-2 px-4 py-1.5 text-[10px] uppercase tracking-wider text-gray-500 font-['JetBrains_Mono']">
+          <div className="col-span-2">{isAr ? "الحدث" : "Event"}</div>
+          <div className="col-span-3">{isAr ? "الشخص" : "Person"}</div>
+          <div className="col-span-4">{isAr ? "السبب" : "Why"}</div>
+          <div className="col-span-1 text-right">{isAr ? "الدرجة" : "Score"}</div>
+          <div className="col-span-2 text-right">{isAr ? "القرار في رصد" : "Rasad status"}</div>
+        </div>
+        <div className="divide-y divide-white/[0.03]">
+          {live.map((a, i) => {
+            const label = EVENT_LABEL[a.eventCode] ?? [a.eventCode, a.eventCode];
+            const person = a.people[0];
+            const why = a.reasons.length ? a.reasons.map((r) => r.text).join(" · ") : (isAr ? "لا توجد قاعدة مطابقة" : "No risk rule matched");
+            const flagged = a.decision === "flag";
+            return (
+              <div key={a.id} className="grid grid-cols-12 gap-2 px-4 py-2.5 items-center text-xs"
+                style={{ animation: i === 0 ? "fadeIn 0.4s ease" : "none" }}>
+                <div className="col-span-2 min-w-0">
+                  <div className="text-white font-semibold truncate">{isAr ? label[1] : label[0]}</div>
+                  <div className="text-gray-500 truncate font-['JetBrains_Mono'] text-[10px]">{a.rasadRef}</div>
+                </div>
+                <div className="col-span-3 min-w-0">
+                  <div className="text-white truncate">{person?.name ?? "—"}</div>
+                  <div className="text-gray-500 font-['JetBrains_Mono'] text-[10px]">{person?.nationality ?? ""} · {a.orgCode}</div>
+                </div>
+                <div className="col-span-4 text-gray-300 font-['JetBrains_Mono'] text-[11px] line-clamp-2" title={why}>{why}</div>
+                <div className="col-span-1 text-right font-bold font-['JetBrains_Mono']" style={{ color: scoreColor(a.riskScore) }}>
+                  {a.riskScore}
+                </div>
+                <div className="col-span-2 flex justify-end">
+                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold font-['JetBrains_Mono'] uppercase"
+                    title={a.writeBack}
+                    style={{
+                      background: flagged ? "rgba(201,74,94,0.15)" : "rgba(74,222,128,0.12)",
+                      color: a.writeBack.startsWith("failed") ? "#F59E0B" : flagged ? "#C94A5E" : "#4ADE80",
+                    }}>
+                    {a.writeBack.startsWith("failed") ? (isAr ? "لم يُرسل" : "not sent") : a.rasadStatus}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+          {live.length === 0 && (
+            <div className="py-6 text-center text-gray-500 text-xs font-['JetBrains_Mono']">
+              {isAr ? "متصل — بانتظار أول حدث فندق أو تأجير سيارة من رصد…" : "Connected — waiting for the next hotel or car-rental event from Rasad…"}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="rounded-xl border overflow-hidden"
       style={{ background: "rgba(10,37,64,0.65)", borderColor: "rgba(201,74,94,0.2)" }}>
-      <div className="flex items-center gap-2 px-4 py-2.5 border-b"
-        style={{ borderColor: "rgba(201,74,94,0.15)" }}>
-        <div className="w-2 h-2 rounded-full animate-pulse" style={{ background: "#C94A5E" }} />
-        <span className="text-white text-xs font-bold font-['JetBrains_Mono']">
-          {isAr ? "تغذية رصد الحية — وضع الظل" : "Rasad live feed — shadow mode"}
-        </span>
-        <span className="ml-auto px-2 py-0.5 rounded text-[9px] font-bold tracking-widest font-['JetBrains_Mono']"
-          style={{ background: "rgba(138,31,60,0.2)", color: "#C94A5E", border: "1px solid rgba(201,74,94,0.4)" }}>
-          CLASSIFIED · SYNTHETIC
-        </span>
-      </div>
+      {header}
       <div className="divide-y divide-white/[0.03]">
-        {feed.map((r, i) => (
+        {shadow.map((r, i) => (
           <div key={`${r.travelerName}-${i}`}
             className="grid grid-cols-12 gap-2 px-4 py-2.5 items-center text-xs"
             style={{ animation: i === 0 ? "fadeIn 0.4s ease" : "none" }}>
@@ -359,7 +459,7 @@ const RasadLiveFeed = ({ isAr }: { isAr: boolean }) => {
             </div>
           </div>
         ))}
-        {feed.length === 0 && (
+        {shadow.length === 0 && (
           <div className="py-6 text-center text-gray-600 text-xs font-['JetBrains_Mono']">
             {isAr ? "انتظار أول سجل من رصد…" : "Awaiting first Rasad record…"}
           </div>

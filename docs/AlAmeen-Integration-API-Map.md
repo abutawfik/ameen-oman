@@ -516,3 +516,16 @@ type DocType = 'P' | 'V' | 'ID' | 'RP' | 'OTHER';
 | Date | Version | Changes |
 |------|---------|---------|
 | 2026-10-30 | 1.0 | Initial draft — all integrations identified, payload schemas proposed, open questions logged |
+
+## Rasad live link (v1.11.0)
+
+The stub server reads Rasad's change feed, scores each new hotel and car-rental event, and writes the decision back
+to Rasad (`server/rasad-link.mjs`; contract in `rasad-v2/docs/integration/AL-AMEEN.md`).
+
+- Start: `cd server && node --env-file="$HOME/Claude Workspace/Code/_secrets/rasad-v2/al-ameen-feed.env" index.mjs`
+  (Keycloak client `al-ameen-feed`; optional `RASAD_API_URL`, default `http://localhost:8080`).
+- Rules: base 10; passport matches a watchlist entry +70; name or alias match +55 (+35 if the nationality differs);
+  same person in another sector within 24 h +25. Score 60 or more is sent as `flag`, otherwise `validate`.
+- `GET /api/v1/rasad/status` and `GET /api/v1/rasad/assessments` feed the live panel on OSINT Risk Engine → Rasad.
+  Without credentials the link is off and the panel shows the synthetic shadow feed.
+- Keep Rasad's demo traffic off (`RASAD_DEMO_ENABLED=false`): it simulates Al-Ameen decisions itself.
